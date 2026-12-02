@@ -158,11 +158,15 @@ impl PipeSource {
         let sources = run_cmd("pactl", &["list", "short", "sources"])
             .await
             .map_err(|e| e.to_string())?;
-        let Some(index) = sources
+        let Some((index, state)) = sources
             .lines()
             .map(|l| l.split('\t').collect::<Vec<_>>())
             .find(|c| c.len() >= 2 && c[1] == self.name)
-            .and_then(|c| c[0].parse::<u64>().ok())
+            .and_then(|c| {
+                let idx = c[0].parse::<u64>().ok()?;
+                let st = c.get(4).copied().unwrap_or("");
+                Some((idx, st))
+            })
         else {
             return Err("the microphone source disappeared".into());
         };
@@ -170,20 +174,37 @@ impl PipeSource {
         if let Ok(json) = run_cmd("pactl", &["-f", "json", "list", "source-outputs"]).await
             && let Ok(outputs) = serde_json::from_str::<Vec<SourceOutput>>(&json)
         {
-            return Ok(outputs
+            let direct = outputs
                 .iter()
                 .filter(|o| o.source == index && o.is_recorder())
-                .count());
+                .count();
+            if direct > 0 {
+                return Ok(direct);
+            }
+            // Support PipeWire filter chains / EasyEffects: apps attach to a
+            // virtual source (e.g. `easyeffects_source`) which links directly to
+            // `airpods_mic` in PipeWire, flipping our source state to RUNNING.
+            if state == "RUNNING" && outputs.iter().any(|o| o.is_recorder()) {
+                return Ok(1);
+            }
+            return Ok(0);
         }
 
         let outputs = run_cmd("pactl", &["list", "short", "source-outputs"])
             .await
             .map_err(|e| e.to_string())?;
         let index = index.to_string();
-        Ok(outputs
+        let direct = outputs
             .lines()
             .filter(|l| l.split('\t').nth(1) == Some(index.as_str()))
-            .count())
+            .count();
+        if direct > 0 {
+            Ok(direct)
+        } else if state == "RUNNING" && !outputs.trim().is_empty() {
+            Ok(1)
+        } else {
+            Ok(0)
+        }
     }
 
     pub async fn remove(self) {
