@@ -62,6 +62,8 @@ pub struct AirPodsDeviceState {
     pub case_lid: Option<crate::bluetooth::aacp::LidState>,
     /// Use one pod at a time; `None` until the daemon reports it.
     pub single_pod: Option<bool>,
+    /// Live status of the AAC-ELD virtual microphone source.
+    pub mic_status: Option<crate::bluetooth::aacp::MicSourceStatus>,
     pub model: Option<String>,
     pub serial_number: Option<String>,
     pub battery_left: Option<(u8, BatteryStatus)>,
@@ -602,6 +604,9 @@ impl App {
                 }
                 AACPEvent::SinglePod(on) => {
                     state.single_pod = Some(on);
+                }
+                AACPEvent::MicStatus(status) => {
+                    state.mic_status = Some(status);
                 }
                 AACPEvent::ControlCommand(cmd) => {
                     // ClickHoldMode is the one two-byte command:

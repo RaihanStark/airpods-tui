@@ -162,12 +162,36 @@ fn draw_airpods(f: &mut Frame, area: Rect, state: &AirPodsDeviceState, app: &App
     let bat_entries = battery_entries(state);
     let bat_count = bat_entries.len().max(1) as u16;
     let display_name = state.model.as_deref().unwrap_or(&state.name);
-    let header = name_line(
+    let mut header = name_line(
         display_name,
         state.connected,
         state.ear_left,
         state.ear_right,
     );
+    if state.connected
+        && let Some(mic) = state.mic_status
+        && mic != crate::bluetooth::aacp::MicSourceStatus::Off
+    {
+        use crate::bluetooth::aacp::MicSourceStatus;
+        let (text, style) = match mic {
+            MicSourceStatus::Live => (
+                "  ● HD Mic: Live",
+                Style::default()
+                    .fg(Color::Green)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            MicSourceStatus::Ready => ("  HD Mic: Ready", Style::default().fg(ACCENT)),
+            MicSourceStatus::Reconnecting => {
+                ("  HD Mic: Reconnecting...", Style::default().fg(Color::Yellow))
+            }
+            MicSourceStatus::Error => ("  HD Mic: Error", Style::default().fg(Color::Red)),
+            MicSourceStatus::Unavailable => ("  HD Mic: N/A", Style::default().fg(DIM)),
+            MicSourceStatus::Off => ("", Style::default().fg(DIM)),
+        };
+        if !text.is_empty() {
+            header.spans.push(Span::styled(text, style));
+        }
+    }
 
     // Seen only through its broadcasts: state, but nothing to control.
     if !state.connected {

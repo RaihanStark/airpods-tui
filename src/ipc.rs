@@ -129,6 +129,9 @@ pub fn update_snapshot(snapshot: &mut Vec<AppEvent>, event: &AppEvent) {
                 AE::SinglePod(_) => {
                     snapshot.retain(|e| !matches!(e, AppEvent::AACPEvent(m, ae) if m == mac && matches!(**ae, AE::SinglePod(_))));
                 }
+                AE::MicStatus(_) => {
+                    snapshot.retain(|e| !matches!(e, AppEvent::AACPEvent(m, ae) if m == mac && matches!(**ae, AE::MicStatus(_))));
+                }
                 AE::CaseLid(_) => {
                     snapshot.retain(|e| !matches!(e, AppEvent::AACPEvent(m, ae) if m == mac && matches!(**ae, AE::CaseLid(_))));
                 }

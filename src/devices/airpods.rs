@@ -231,6 +231,11 @@ impl AirPodsDevice {
         let adapter = session.default_adapter().await?;
         let local_mac = adapter.address().await?.to_string();
 
+        let mic_enabled = config.mic_source;
+        let mic_sample_rate = config.mic_sample_rate;
+        let mic_idle_action = config.mic_idle_action;
+        let mic_notify_command = config.mic_notify_command.clone();
+
         let media_controller = Arc::new(Mutex::new(MediaController::new(
             mac_address.to_string(),
             local_mac.clone(),
@@ -262,6 +267,22 @@ impl AirPodsDevice {
                 controller.handle_owns_report(owns, &aacp_owns).await;
             }
         });
+
+        // Optional AAC-ELD virtual microphone source (keeps A2DP stereo active)
+        let mut mic_handle = if mic_enabled {
+            let (mic_tx, mic_rx) = tokio::sync::mpsc::channel(64);
+            aacp_manager.set_mic_audio_channel(mic_tx).await;
+            Some(crate::mic::spawn(
+                aacp_manager.clone(),
+                mac_address,
+                mic_rx,
+                mic_sample_rate,
+                mic_idle_action,
+                mic_notify_command,
+            ))
+        } else {
+            None
+        };
 
         // Main AACP event loop
         let aacp_manager_clone_events = aacp_manager.clone();
@@ -343,6 +364,9 @@ impl AirPodsDevice {
                     }
                     AACPEvent::ConnectionLost => {
                         info!("AACP L2CAP connection lost for {}", mac_address);
+                        if let Some(handle) = mic_handle.take() {
+                            handle.shutdown().await;
+                        }
                         // Request reconnect from bluetooth_main (if running in-process)
                         if let Some(ref rtx) = reconnect_tx_clone {
                             let _ = rtx.send((mac_address, product_id));

@@ -24,6 +24,7 @@ toml = "0.8"
 serde_repr = "0.1"
 aes = "0.9.3"
 cbc = "0.2.1"
+libc = "0.2"
 
 [profile.release]
 opt-level = "s"

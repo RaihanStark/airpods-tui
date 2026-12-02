@@ -4,6 +4,7 @@ mod devices;
 mod handoff;
 mod ipc;
 mod media_controller;
+mod mic;
 mod pulse_sinks;
 mod tui;
 mod utils;
@@ -339,6 +340,8 @@ fn main() -> io::Result<()> {
 
             ipc_handle.abort();
             let _ = ipc::socket_path().and_then(std::fs::remove_file);
+            // Stop any active AAC-ELD mic stream and unload the virtual PipeWire source
+            crate::mic::cleanup_stale(crate::mic::SOURCE_NAME).await;
             log::info!("Daemon shutdown complete");
             exit_code
         });
@@ -476,6 +479,12 @@ fn run_waybar_mode(watch: bool) -> io::Result<()> {
                 }
                 if let Some((h, _)) = s.battery_headphone {
                     tooltip_parts.push(format!("{}%", h));
+                }
+                if s.connected
+                    && let Some(mic) = s.mic_status
+                    && mic != crate::bluetooth::aacp::MicSourceStatus::Off
+                {
+                    tooltip_parts.push(format!("HD Mic: {}", mic.label()));
                 }
                 serde_json::json!({
                     "text": format!("{}%", percentage),

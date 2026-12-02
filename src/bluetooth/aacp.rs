@@ -231,6 +231,32 @@ pub enum AACPEvent {
     /// Whether the device is used one pod at a time (a daemon setting,
     /// remembered per device, not an AirPods one).
     SinglePod(bool),
+    /// Live status of the AAC-ELD virtual microphone source.
+    MicStatus(MicSourceStatus),
+}
+
+/// Live status of the AAC-ELD virtual microphone source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MicSourceStatus {
+    Off,
+    Unavailable,
+    Ready,
+    Live,
+    Reconnecting,
+    Error,
+}
+
+impl MicSourceStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Unavailable => "Unavailable",
+            Self::Ready => "Ready",
+            Self::Live => "Live",
+            Self::Reconnecting => "Reconnecting...",
+            Self::Error => "Error",
+        }
+    }
 }
 
 /// Whether the charging case is open.
@@ -294,6 +320,8 @@ pub struct AACPManagerState {
     pub airpods_mac: Option<Address>,
     /// Broadcasts the opcode of every incoming packet for strict init sequencing.
     pub opcode_tx: tokio::sync::broadcast::Sender<u8>,
+    /// Fast-path channel for incoming AAC-ELD microphone SDUs (opcode 0x58).
+    pub mic_audio_tx: Option<mpsc::Sender<Vec<u8>>>,
 }
 
 impl AACPManagerState {
@@ -330,6 +358,7 @@ impl AACPManagerState {
             store_path,
             airpods_mac: None,
             opcode_tx: tokio::sync::broadcast::channel(16).0,
+            mic_audio_tx: None,
         }
     }
 }
@@ -432,7 +461,9 @@ impl AACPManager {
     /// init drive their own retry.
     pub async fn disconnect(&self) {
         self.tasks.lock().await.abort_all();
-        self.state.lock().await.sender = None;
+        let mut state = self.state.lock().await;
+        state.sender = None;
+        state.mic_audio_tx = None;
     }
 
     async fn send_packet(&self, data: &[u8]) -> Result<()> {
@@ -457,6 +488,15 @@ impl AACPManager {
     async fn send_data_packet(&self, data: &[u8]) -> Result<()> {
         let packet = [HEADER_BYTES.as_slice(), data].concat();
         self.send_packet(&packet).await
+    }
+
+    pub async fn send_raw_packet(&self, data: &[u8]) -> Result<()> {
+        self.send_packet(data).await
+    }
+
+    pub async fn set_mic_audio_channel(&self, tx: mpsc::Sender<Vec<u8>>) {
+        let mut state = self.state.lock().await;
+        state.mic_audio_tx = Some(tx);
     }
 
     pub async fn set_event_channel(&self, tx: mpsc::UnboundedSender<AACPEvent>) {
@@ -1252,7 +1292,7 @@ async fn save_device_entry(path: &std::path::Path, mac: &str, data: &DeviceData)
 }
 
 async fn recv_thread(manager: AACPManager, sp: Arc<SeqPacket>) {
-    let mut buf = vec![0u8; 1024];
+    let mut buf = vec![0u8; crate::mic::MAX_SDU_LEN];
     loop {
         match sp.recv(&mut buf).await {
             Ok(0) => {
@@ -1261,6 +1301,13 @@ async fn recv_thread(manager: AACPManager, sp: Arc<SeqPacket>) {
             }
             Ok(n) => {
                 let data = &buf[..n];
+                if crate::mic::is_audio(data) {
+                    let tx = manager.state.lock().await.mic_audio_tx.clone();
+                    if let Some(tx) = tx {
+                        let _ = tx.try_send(data.to_vec());
+                    }
+                    continue;
+                }
                 if data.get(4) == Some(&opcodes::PROXIMITY_KEYS_RSP) {
                     debug!("Received {} bytes: proximity keys (redacted)", n);
                 } else {
@@ -1282,6 +1329,7 @@ async fn recv_thread(manager: AACPManager, sp: Arc<SeqPacket>) {
     }
     let mut state = manager.state.lock().await;
     state.sender = None;
+    state.mic_audio_tx = None;
     // Notify listeners that the L2CAP connection is gone so they can trigger reconnect
     if let Some(tx) = &state.event_tx {
         let _ = tx.send(AACPEvent::ConnectionLost);

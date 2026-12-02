@@ -7,6 +7,20 @@ use std::time::Duration;
 
 pub(crate) const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// What to do when the last app stops recording from the AAC-ELD virtual mic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MicIdleAction {
+    /// Send STOP and briefly reconnect Bluetooth to reset AirPods Pro 2's
+    /// secondary-bud A2DP relay while saving battery.
+    Reconnect,
+    /// Stop decoding in software without sending STOP (no audio blip, slight
+    /// extra battery draw until Bluetooth disconnects).
+    Keep,
+    /// Send STOP only (standard AirPods Pro 3 behavior).
+    Stop,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -35,6 +49,20 @@ pub struct Config {
     /// default) picks the highest-priority A2DP profile, the same one
     /// WirePlumber would choose; on AirPods that is AAC.
     pub a2dp_profile: Option<String>,
+    /// Expose an "AirPods Microphone" virtual PipeWire/PulseAudio source backed
+    /// by Apple's AAC-ELD over AACP stream so A2DP stereo keeps playing while
+    /// the microphone is active. Requires `libfdk-aac` at runtime.
+    pub mic_source: bool,
+    /// Sample rate (Hz) for the virtual AAC-ELD microphone source. Defaults to
+    /// 64000 Hz, matching AirPods frame pacing.
+    pub mic_sample_rate: u32,
+    /// Action when recording stops: `"reconnect"` (default, saves battery and
+    /// restores both buds on AirPods Pro 2), `"keep"`, or `"stop"`.
+    pub mic_idle_action: MicIdleAction,
+    /// Command to show desktop notifications for AAC-ELD mic state changes
+    /// (e.g. mic active, or brief Bluetooth reconnect after mic closes).
+    /// `{}` is replaced with the message. Set to `[]` to disable.
+    pub mic_notify_command: Vec<String>,
 }
 
 impl Default for Config {
@@ -56,6 +84,10 @@ impl Default for Config {
             ble_scan: true,
             auto_connect: true,
             a2dp_profile: None,
+            mic_source: true,
+            mic_sample_rate: crate::mic::DEFAULT_SAMPLE_RATE,
+            mic_idle_action: MicIdleAction::Reconnect,
+            mic_notify_command: vec!["notify-send".into(), "AirPods".into(), "{}".into()],
         }
     }
 }
