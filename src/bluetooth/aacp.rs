@@ -2169,7 +2169,7 @@ mod tests {
     #[test]
     fn media_information_is_well_formed_opack() {
         let packet =
-            media_information_packet("DC:21:48:53:71:7B", "omarchy", "20:37:A5:F2:6D:A4", true)
+            media_information_packet("DC:21:48:53:71:7B", "linuxpc", "20:37:A5:F2:6D:A4", true)
                 .unwrap();
         assert_eq!(&packet[..2], &[opcodes::SMART_ROUTING, 0x00]);
         assert_eq!(&packet[2..8], &[0xA4, 0x6D, 0xF2, 0xA5, 0x37, 0x20]);
@@ -2179,14 +2179,14 @@ mod tests {
         assert_eq!(body[0], 0xE5);
         let find = |needle: &[u8]| body.windows(needle.len()).any(|w| w == needle);
         assert!(find(b"\x52hostStreamingState\x43YES"));
-        assert!(find(b"\x46btName\x47omarchy"));
+        assert!(find(b"\x46btName\x47linuxpc"));
         assert!(find(b"\x58otherDeviceAudioCategory\x31\x2d\x01"));
     }
 
     #[test]
     fn activity_mirrors_the_iphones_message() {
         let packet =
-            activity_packet("DC:21:48:53:71:7B", "omarchy", "20:37:A5:F2:6D:A4", 0).unwrap();
+            activity_packet("DC:21:48:53:71:7B", "linuxpc", "20:37:A5:F2:6D:A4", 0).unwrap();
         let body = &packet[11..];
         assert_eq!(body[0], 0xE5);
         let find = |needle: &[u8]| body.windows(needle.len()).any(|w| w == needle);
