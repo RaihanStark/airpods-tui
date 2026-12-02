@@ -1,6 +1,6 @@
 # airpods-tui
 
-A terminal UI for managing AirPods on Linux, built for [Omarchy](https://omarchy.org/). Speaks Apple's AACP control channel over Bluetooth to expose battery, noise mode, conversation awareness, stem controls, and the rest of the iOS settings panel from a keyboard-driven TUI.
+A terminal UI for managing AirPods on Linux. Speaks Apple's AACP control channel over Bluetooth to expose battery, noise mode, conversation awareness, stem controls, simultaneous stereo + HD microphone (AAC-ELD), and the rest of the iOS settings panel from a keyboard-driven TUI.
 
 ![airpods-tui](airpods-tui.png)
 
@@ -35,56 +35,43 @@ A terminal UI for managing AirPods on Linux, built for [Omarchy](https://omarchy
 - **Auto audio rerouting** to the AirPods sink when playback starts or the buds go in your ears
 - **Automatic iPhone ↔ Linux handoff**: pauses local media when an Apple device takes audio ownership and reclaims the audio session once the peer stops playing (playback stays paused until you press play). Pressing play here takes the AirPods back from the iPhone
 - **Battery and in-ear state without a connection**, decoded from Apple's BLE proximity advertisements: the daemon keeps reporting while the buds sit in the case or belong to your iPhone, where the control channel has nothing to say. Battery comes back per-percent rather than in 10% steps
+- **Simultaneous stereo + HD microphone (AAC-ELD)** *(tested on AirPods Pro 2 USB-C only)*: exposes a virtual `AirPods Microphone` PipeWire/PulseAudio source over AACP (opcode `0x58`) so playback stays in 48 kHz A2DP stereo while recording, with live TUI header badge, Waybar tooltip status, desktop notifications, and automatic post-call Bluetooth reconnect
 - **Waybar integration** via JSON output (`--waybar` / `--waybar-watch`)
 - **Background daemon** with Unix-socket IPC so the TUI launches instantly
 - **28 Apple/Beats models** with per-model capability detection; unknown Apple devices fall back to safe defaults
 
 ## Installation
 
-### Arch / Omarchy (AUR)
-
-```bash
-yay -S airpods-tui-bin    # prebuilt x86_64 binary, fastest
-# or
-yay -S airpods-tui-git    # builds from latest main
-```
-
-Both packages run an install hook that:
-
-- installs the binary to `/usr/bin/airpods-tui`
-- drops the systemd user unit at `/usr/lib/systemd/user/airpods-tui.service`
-- adds `DeviceID = bluetooth:004C:0000:0000` under `[General]` in `/etc/bluetooth/main.conf` (removed on uninstall)
-
-The DeviceID makes BlueZ identify itself as an Apple host. Without it, AirPods still pair and play audio (A2DP works fine), but they refuse to open the AACP control channel, which is what every feature in this tool runs over. So plain music playback works without it, but battery, noise mode, settings, ear detection, etc. all stay blank.
-
 ### From source
 
-Needs Rust 1.89 or newer. If your distribution ships an older `rustc` (Debian 13
-has 1.85), install a current toolchain with [rustup](https://rustup.rs) instead of
-pinning dependencies back.
+Needs Rust 1.89 or newer. If your distribution ships an older `rustc`, install a current toolchain with [rustup](https://rustup.rs).
 
-Build dependencies:
+Build & runtime dependencies:
 
 ```bash
 # Arch
-sudo pacman -S --needed rust libpulse dbus pkgconf
-# Debian / Ubuntu
-sudo apt install pkg-config libpulse-dev libdbus-1-dev
+sudo pacman -S --needed rust libpulse dbus pkgconf libfdk-aac libnotify
+# Debian / Ubuntu (libfdk-aac2 is in non-free / multiverse)
+sudo apt install pkg-config libpulse-dev libdbus-1-dev libfdk-aac2 libnotify-bin
 ```
 
 ```bash
-git clone https://github.com/annoyedmilk/airpods-tui.git
+git clone https://github.com/RaihanStark/airpods-tui.git
 cd airpods-tui
 cargo build --release
-sudo install -Dm755 target/release/airpods-tui /usr/bin/airpods-tui
-sudo install -Dm644 airpods-tui.service /usr/lib/systemd/user/airpods-tui.service
+install -Dm755 target/release/airpods-tui ~/.local/bin/airpods-tui
 ```
 
-This path does **not** run the install hook, see [Apple DeviceID setup](#apple-deviceid-setup) below.
+Ensure `~/.local/bin` is in your `PATH`, and install the systemd user unit (updating `ExecStart` if installed to `~/.local/bin`):
+
+```bash
+mkdir -p ~/.config/systemd/user
+sed 's|/usr/bin/airpods-tui|'"$HOME"'/.local/bin/airpods-tui|' airpods-tui.service > ~/.config/systemd/user/airpods-tui.service
+```
 
 ### Apple DeviceID setup
 
-Required for AACP. Skip if you installed via the AUR, the package hook already did it.
+Required for AACP. The DeviceID makes BlueZ identify itself as an Apple host. Without it, AirPods still pair and play audio (A2DP works fine), but they refuse to open the AACP control channel, which is what every feature in this tool runs over.
 
 ```bash
 sudo sed -i '/^\[General\]/a DeviceID = bluetooth:004C:0000:0000' /etc/bluetooth/main.conf
@@ -108,29 +95,6 @@ systemctl --user enable --now airpods-tui.service
 
 The daemon owns the AACP session so the TUI launches instantly via the IPC socket. Logs: `journalctl --user -u airpods-tui`.
 
-### Floating window (Hyprland / Omarchy, optional)
-
-Omarchy launches its own TUIs (bluetui, impala, btop) as centered floating
-windows. To get the same for airpods-tui, add to `~/.config/hypr/hyprland.conf`:
-
-```ini
-windowrule = float on, match:class org.omarchy.airpods-tui
-windowrule = center on, match:class org.omarchy.airpods-tui
-windowrule = size 615 486, match:class org.omarchy.airpods-tui
-```
-
-The size fits the TUI (82×28 cells) at Omarchy's default terminal font
-(JetBrainsMono 9pt, 14px padding); adjust if you use a different font or size.
-Don't use Omarchy's `tag +floating-window` shortcut here, because its generic
-`size 875 600` rule is applied in a later pass and overrides any
-class-matched size.
-
-Launch or focus the window with the stock Omarchy helper:
-
-```bash
-omarchy-launch-or-focus-tui airpods-tui
-```
-
 ### Waybar module (optional)
 
 Add to `~/.config/waybar/config.jsonc` modules list:
@@ -140,17 +104,13 @@ Add to `~/.config/waybar/config.jsonc` modules list:
     "exec": "airpods-tui --waybar-watch",
     "return-type": "json",
     "format": "󰎈 {}",
-    "on-click": "omarchy-launch-or-focus-tui airpods-tui"
+    "on-click": "foot -e airpods-tui"
 }
 ```
 
-Add `"custom/airpods"` to your bar's `modules-right` (or wherever you prefer) and restart Waybar:
+Add `"custom/airpods"` to your bar's `modules-right` (or wherever you prefer) and reload Waybar.
 
-```bash
-omarchy restart waybar
-```
-
-The module's `class` is `connected` while the daemon holds a session, and `nearby` when the AirPods are only seen through their broadcasts (in the case, or in use by your phone), so you can style the two apart. The tooltip includes the case lid while it is known.
+The module's `class` is `connected` while the daemon holds a session, and `nearby` when the AirPods are only seen through their broadcasts (in the case, or in use by your phone), so you can style the two apart. The tooltip includes battery levels, case lid state, and live `HD Mic` status.
 
 For scripts that don't want to parse JSON, every battery update is also written to `$XDG_RUNTIME_DIR/airpods-battery.env` as `LEFT=`/`RIGHT=`/`CASE=`/`HEADPHONE=` lines.
 
@@ -248,6 +208,20 @@ take airtime from the audio stream. It resumes once they disconnect.
 
 Set `ble_scan = false` to skip LE scanning entirely; autoconnect relies on it.
 
+### Simultaneous stereo + AAC-ELD microphone
+
+> **Compatibility note:** This feature has **only been tested on AirPods Pro 2 (USB-C)**. Other AirPods models may behave differently or not respond to the AAC-ELD opcode.
+>
+> **Required runtime libraries/tools:** You **must** have **`libfdk-aac`** (`libfdk-aac.so.2`, loaded at runtime) and **`pactl`** (from `pipewire-pulse` or PulseAudio) installed for the virtual microphone source to work. **`bluetoothctl`** (BlueZ) is required for the default `reconnect` idle action, and **`notify-send`** (`libnotify`) is used for desktop notifications. If `libfdk-aac` is missing, the rest of `airpods-tui` keeps working normally and the TUI header shows `HD Mic: N/A`.
+
+With `mic_source = true` (the default), the daemon exposes a virtual **`AirPods Microphone`** (`airpods_mic`) PipeWire/PulseAudio input source that streams 64 kHz AAC-ELD audio over the AACP control channel (opcode `0x58`). Select **`AirPods Microphone`** in your apps instead of the Bluetooth Handsfree (`bluez_input`) mic to keep playback in full 48 kHz A2DP stereo while recording.
+
+Optional config keys in `~/.config/airpods-tui/config.toml`:
+- `mic_source = true` (set `false` to disable the virtual mic source)
+- `mic_sample_rate = 64000`
+- `mic_idle_action = "reconnect"` (`"reconnect"` saves battery and briefly reconnects Bluetooth (~3s) to restore both buds on AirPods Pro 2 after a call; `"keep"` keeps streaming with zero audio blip until disconnect; `"stop"` sends STOP only)
+- `mic_notify_command = ["notify-send", "AirPods", "{}"]` (desktop notifications on mic start/reconnect; set `[]` to disable)
+
 ## Dependencies
 
 Runtime:
@@ -258,10 +232,15 @@ Runtime:
 
 Optional:
 
+- **libfdk-aac** (`libfdk-aac.so.2`, loaded at runtime) + `pactl` for the AAC-ELD virtual microphone source
 - **PipeWire + WirePlumber** (`wpctl`) for volume control
 - **SwayOSD** (`swayosd-client`) for the volume overlay
 - **libnotify** (`notify-send`) for battery alerts
 
-## License
+## Credits & License
+
+- Originally forked from [`annoyedmilk/airpods-tui`](https://github.com/annoyedmilk/airpods-tui) (**GPL-3.0-or-later**).
+- AAC-ELD virtual microphone (`src/mic/`) ported from [`superninjv/airpods-helper`](https://github.com/superninjv/airpods-helper) (**MIT License**, Copyright (c) 2026 Jack Hernandez), based on protocol work from [LibrePods PR #655](https://github.com/librepods-org/librepods/pull/655) (**GPL-3.0**).
+- See [LICENSE](LICENSE) and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for full license texts.
 
 GPL-3.0-or-later
